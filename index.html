@@ -203,6 +203,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
     <div class="bar" style="margin-top:8px">
       <span>スライド</span><input id="tryA" type="number" min="1" value="1" style="width:80px"><span>〜</span><input id="tryB" type="number" min="1" value="3" style="width:80px"><span>枚目</span>
       <button id="tryAudio" type="button" class="small">① この範囲の音声だけ作る</button>
+      <button id="tryRegen" type="button" class="small">この範囲の音声を作り直す</button>
       <button id="tryPreview" type="button" class="small">② この範囲だけプレビュー</button>
       <button id="tryVideo" type="button" class="small primary">③ この範囲だけ動画を書き出す</button>
       <button id="tryOff" type="button" class="small" hidden>全体のプレビューに戻す</button>
@@ -2379,7 +2380,7 @@ function renderList(){
 function rowOf(id){ return document.querySelector(`.slide[data-id="${id}"]`); }
 function updateTotals(){
   try{ batchHint(); }catch(e){}
-  ["tryAudio","tryPreview","tryVideo"].forEach(id=>{ const el=document.getElementById(id); if(el) el.disabled = busy || !slides.length; });
+  ["tryAudio","tryRegen","tryPreview","tryVideo"].forEach(id=>{ const el=document.getElementById(id); if(el) el.disabled = busy || !slides.length; });
   const N=slides.length, sDone=slides.filter(s=>s.script).length, aDone=slides.filter(s=>s.pcm).length;
   $("pbar1").style.width = N? (sDone/N*100)+"%":"0"; $("pc1").textContent = N? `原稿 ${sDone} / ${N}`:"";
   $("pbar2").style.width = N? (aDone/N*100)+"%":"0";
@@ -2563,7 +2564,9 @@ async function makeAudio(s,onWait){
   const r=await tts(s.script,onWait); s.pcm=r.pcm; s.rate=r.rate; s.aStatus="";
   await idbPut("audio",audioKey(s),{pcm:r.pcm.buffer.slice(0),rate:r.rate}); renderList();
 }
-// まとめて読ませた音声を、無音の位置と文字数の比で枚数分に切り分ける
+// 読み上げにかかる時間の目安（日本語1文字=1。英語は1文字あたりずっと短い）
+function wlen(t){ let w=0; for(const ch of String(t||"").replace(/<[^<>]{1,30}>/g,"")){ if(/[\u3040-\u30ff\u3400-\u9fff\uff10-\uff5a]/.test(ch)) w+=1; else if(/[A-Za-z]/.test(ch)) w+=0.3; else if(/[0-9]/.test(ch)) w+=0.6; else if(/\s/.test(ch)) w+=0.04; else w+=0.25; } return Math.max(0.5,w); }
+// まとめて読ませた音声を、無音の位置と読み上げ時間の目安で枚数分に切り分ける
 function splitPcm(pcm, rate, texts){
   const k=texts.length; if(k===1) return [pcm];
   const win=Math.round(rate*0.02), nw=Math.floor(pcm.length/win); if(nw<20) return null; const rms=new Float32Array(nw);
@@ -2574,7 +2577,7 @@ function splitPcm(pcm, rate, texts){
   const cands=[]; let run=-1;
   for(let w=first;w<=last;w++){ if(rms[w]<thr){ if(run<0) run=w; } else if(run>=0){ const len=w-run; if(len*0.02>=0.25) cands.push({mid:(run+w)/2,len:len*0.02}); run=-1; } }
   if(cands.length<k-1) return null;
-  const tot=texts.reduce((a,t)=>a+t.length,0); let cum=0; const exp=texts.slice(0,-1).map(t=>{ cum+=t.length; return first+(last-first)*cum/tot; });
+  const tot=texts.reduce((a,t)=>a+wlen(t),0); let cum=0; const exp=texts.slice(0,-1).map(t=>{ cum+=wlen(t); return first+(last-first)*cum/tot; });
   const span=last-first, C=cands.length;
   const score=(c,e)=>Math.min(cands[c].len,2.5) - Math.abs(cands[c].mid-exp[e])/span*12;
   const dp=[...Array(k-1)].map(()=>new Float64Array(C).fill(-1e18)), bk=[...Array(k-1)].map(()=>new Int32Array(C).fill(-1));
@@ -2589,7 +2592,7 @@ function splitPcm(pcm, rate, texts){
   for(let i=0;i<k;i++){ const lo=bounds[i], hi=Math.min(bounds[i+1],pcm.length); let a=lo, b=hi;
     while(a<b && Math.abs(pcm[a])<thr) a++; while(b>a && Math.abs(pcm[b-1])<thr) b--; a=Math.max(lo,a-pad); b=Math.min(hi,b+pad);
     segs.push(pcm.slice(a,b)); }
-  const per=segs.map((x,i)=>x.length/Math.max(1,texts[i].length)); const avg=per.reduce((a,b)=>a+b,0)/k;
+  const per=segs.map((x,i)=>x.length/wlen(texts[i])); const avg=per.reduce((a,b)=>a+b,0)/k;
   if(per.some(p=>p<avg*0.35||p>avg*2.8)) return null;
   return segs;
 }
@@ -2644,23 +2647,29 @@ async function ensureImgs(){ await Promise.all(slides.map(s=>{ const im=getImgFo
 const opt = () => ({ chr:$("optChar").checked, sub:$("optSub").checked, hl:$("optHl").checked, anim:$("optAnim").checked });
 function layoutOf(o){ return (o.chr||o.sub) ? {sx:36,sy:26,sw:1536,sh:864} : {sx:0,sy:0,sw:VW,sh:VH}; }
 // 文に分ける（字幕・ハイライト用）
+function dispW(t){ let w=0; for(const ch of t) w += /[\u0000-\u00ff]/.test(ch) ? 0.55 : 1; return w; }
 function sentencesOf(script){
   const t=stripTags(script).replace(/\s*\n+\s*/g," ");
-  const raw=t.split(/(?<=[。！？!?])\s*/).map(x=>x.trim()).filter(Boolean); const out=[];
-  for(const s of raw){ if(s.length<=58){ out.push(s); continue; } let cur=""; for(const part of s.split(/(?<=、)/)){ if((cur+part).length>58 && cur){ out.push(cur); cur=part; } else cur+=part; } if(cur) out.push(cur); }
+  const raw=t.split(/(?<=[。！？!?])\s*|(?<=[A-Za-z0-9"')][.])\s+/).map(x=>x.trim()).filter(Boolean); const out=[]; const LIM=58;
+  const pushChunk=(c)=>{ c=c.trim(); if(!c) return; if(dispW(c)<=LIM){ out.push(c); return; }
+    // 句読点でも切れないときは、英語なら単語の切れ目、日本語なら文字数で分ける
+    let cur=""; for(const tok of c.split(/(?<= )/)){ if(dispW(cur+tok)>LIM && cur){ out.push(cur.trim()); cur=tok; } else cur+=tok; }
+    while(dispW(cur)>LIM){ let i=0,w=0; while(i<cur.length && w+dispW(cur[i])<=LIM){ w+=dispW(cur[i]); i++; } out.push(cur.slice(0,i)); cur=cur.slice(i); }
+    if(cur.trim()) out.push(cur.trim()); };
+  for(const s of raw){ if(dispW(s)<=LIM){ out.push(s); continue; } let cur=""; for(const part of s.split(/(?<=、|, )/)){ if(dispW(cur+part)>LIM && cur){ pushChunk(cur); cur=part; } else cur+=part; } pushChunk(cur); }
   return out.length? out : [t];
 }
 // 文の切れ目を音声の「間」から推定（だめなら文字数の比）
 function sentenceBounds(pcm, rate, texts){
-  const k=texts.length, N=pcm.length; const tot=texts.reduce((a,t)=>a+t.length,0)||1;
-  const prop=()=>{ let c=0; const b=[0]; texts.forEach(t=>{ c+=t.length; b.push(Math.round(N*c/tot)); }); return b; };
+  const k=texts.length, N=pcm.length; const tot=texts.reduce((a,t)=>a+wlen(t),0)||1;
+  const prop=()=>{ let c=0; const b=[0]; texts.forEach(t=>{ c+=wlen(t); b.push(Math.round(N*c/tot)); }); return b; };
   if(k<2) return [0,N];
   const win=Math.round(rate*0.02), nw=Math.floor(N/win); if(nw<k*8) return prop();
   const rms=new Float32Array(nw); for(let w=0;w<nw;w++){ let a=0; for(let j=w*win;j<(w+1)*win;j++){ const v=pcm[j]; a+=v*v; } rms[w]=Math.sqrt(a/win); }
   const so=[...rms].sort((a,b)=>a-b); const thr=Math.max(250, so[Math.floor(nw*0.95)]*0.07);
   const cands=[]; let run=-1; for(let w=0;w<nw;w++){ if(rms[w]<thr){ if(run<0) run=w; } else if(run>=0){ if((w-run)*0.02>=0.12) cands.push({mid:(run+w)/2,len:(w-run)*0.02}); run=-1; } }
   if(cands.length<k-1) return prop();
-  let c=0; const exp=texts.slice(0,-1).map(t=>{ c+=t.length; return nw*c/tot; }); const C=cands.length;
+  let c=0; const exp=texts.slice(0,-1).map(t=>{ c+=wlen(t); return nw*c/tot; }); const C=cands.length;
   const sc=(i,e)=>Math.min(cands[i].len,1.5)-Math.abs(cands[i].mid-exp[e])/nw*10;
   const dp=[...Array(k-1)].map(()=>new Float64Array(C).fill(-1e18)), bk=[...Array(k-1)].map(()=>new Int32Array(C).fill(-1));
   for(let i=0;i<C;i++) dp[0][i]=sc(i,0);
@@ -2699,7 +2708,7 @@ function buildTimeline(){
   for(const s of activeSlides()){ const i=slides.indexOf(s);
     if(!s.pcm){ TL=null; return null; }
     const dur=s.pcm.length/s.rate, st=t, sp=t+gap, en=sp+dur+gap;
-    const sents=sentencesOf(s.script||""); const bnd=sentenceBounds(s.pcm,s.rate,sents.map(x=>x.replace(/\s/g,"")));
+    const sents=sentencesOf(s.script||""); const bnd=sentenceBounds(s.pcm,s.rate,sents);
     const sentences=sents.map((txt,k)=>({t0:sp+bnd[k]/s.rate, t1:sp+bnd[k+1]/s.rate, text:txt, boxes:matchBoxes(txt,s.boxes)}));
     segs.push({i,s,start:st,sp,end:en,dur,sentences,env:envOf(s)}); t=en;
   }
@@ -2909,6 +2918,7 @@ function tryHint(){ const r=tryRange(); if(!r) return; const list=slides.slice(r
 $("tryAudio").addEventListener("click", async ()=>{ const r=tryRange(); if(!r) return; if(pvPlaying) pvPause(); await genAudio(slides.slice(r[0]-1,r[1]), "tryMsg"); });
 async function tryPreview(){ const r=tryRange(); if(!r) return false; if(pvPlaying) pvPause(); pvRange=r; TL=null; pvT=0; const ok=await pvDraw(); $("tryOff").hidden=false; $("pvRangeLabel").textContent=`お試し中：スライド ${r[0]}〜${r[1]} だけを再生しています`; if(ok){ pvShowEdit(); $("tryMsg").textContent="下のプレビューで「▶ 再生」を押してください。"; } else $("tryMsg").textContent=pvReady(); return ok; }
 $("tryPreview").addEventListener("click", tryPreview);
+$("tryRegen").addEventListener("click", async ()=>{ const r=tryRange(); if(!r) return; if(!window.confirm(`スライド ${r[0]}〜${r[1]} の音声を、いまの原稿で作り直しますか？`)) return; if(pvPlaying) pvPause(); const list=slides.slice(r[0]-1,r[1]); list.forEach(x=>{ x.pcm=null; }); renderList(); await genAudio(list,"tryMsg"); });
 $("tryOff").addEventListener("click", async ()=>{ if(pvPlaying) pvPause(); pvRange=null; TL=null; pvT=0; $("tryOff").hidden=true; $("pvRangeLabel").textContent=""; await pvDraw(); pvShowEdit(); });
 $("tryVideo").addEventListener("click", async ()=>{ const r=tryRange(); if(!r) return; const list=slides.slice(r[0]-1,r[1]);
   if(list.some(s=>!s.pcm)){ $("tryMsg").textContent="この範囲の音声を作ってから書き出します…"; const ok=await genAudio(list,"tryMsg"); if(!ok) return; }
