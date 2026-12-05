@@ -2725,7 +2725,9 @@ function buildTimeline(){
     const sents=sentencesOf(s.script||""); const bnd=sentenceBounds(s.pcm,s.rate,sents);
     const sentences=sents.map((txt,k)=>{ const t0=sp+bnd[k]/s.rate, t1=sp+bnd[k+1]/s.rate; const tw=wlen(txt);
       // その語句を言う瞬間（文の中の位置から推定）から、次の語句を言うまでの間だけ光らせる
-      const ev=matchBoxes(txt,s.boxes).map(bx=>({bx, ts:t0+(t1-t0)*Math.min(1,wlen(txt.slice(0,bx.pos))/tw)-0.12}));
+      // 英文をそのまま読み上げているだけの部分（日本語を含まず3語以上の英語）は、ハイライトも指し示しもしない
+      const reading = !/[\u3040-\u30ff\u3400-\u9fff]/.test(txt) && (txt.match(/[A-Za-z][A-Za-z'’\-]*/g)||[]).length>=3;
+      const ev=(reading?[]:matchBoxes(txt,s.boxes)).map(bx=>({bx, ts:t0+(t1-t0)*Math.min(1,wlen(txt.slice(0,bx.pos))/tw)-0.12}));
       ev.forEach((e,i)=>{ e.te = i+1<ev.length ? Math.max(e.ts+0.6, ev[i+1].ts) : t1+0.35; });
       return {t0, t1, text:txt, ev}; });
     segs.push({i,s,start:st,sp,end:en,dur,sentences,env:envOf(s)}); t=en;
