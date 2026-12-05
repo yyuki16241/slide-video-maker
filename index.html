@@ -76,7 +76,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
 <body>
 <header>
   <h1>スライド解説動画メーカー</h1>
-  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.05-b</span></div>
+  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.05-c</span></div>
 </header>
 <nav class="steps" id="steps">
   <a href="#s1" class="on">① 設定</a><a href="#s2">② スライドPDF</a><a href="#s3">③ 原稿ファイル</a><a href="#s4">④ 音声</a><a href="#s5">⑤ 動画</a>
@@ -2670,17 +2670,22 @@ function sentenceBounds(pcm, rate, texts){
   const win=Math.round(rate*0.02), nw=Math.floor(N/win); if(nw<k*8) return prop();
   const rms=new Float32Array(nw); for(let w=0;w<nw;w++){ let a=0; for(let j=w*win;j<(w+1)*win;j++){ const v=pcm[j]; a+=v*v; } rms[w]=Math.sqrt(a/win); }
   const so=[...rms].sort((a,b)=>a-b); const thr=Math.max(250, so[Math.floor(nw*0.95)]*0.07);
-  const cands=[]; let run=-1; for(let w=0;w<nw;w++){ if(rms[w]<thr){ if(run<0) run=w; } else if(run>=0){ if((w-run)*0.02>=0.12) cands.push({mid:(run+w)/2,len:(w-run)*0.02}); run=-1; } }
+  const cands=[]; let run=-1; for(let w=0;w<nw;w++){ if(rms[w]<thr){ if(run<0) run=w; } else if(run>=0){ if((w-run)*0.02>=0.12) cands.push({s:run,e:w,mid:(run+w)/2,len:(w-run)*0.02}); run=-1; } }
   if(cands.length<k-1) return prop();
+  // 英文の読み上げ（長さの見積もりが外れやすい）の前後は、見積もりより「はっきりした長い間」を優先する
+  const rd=texts.map(t=>!/[぀-ヿ㐀-鿿]/.test(t) && (t.match(/[A-Za-z][A-Za-z'’\-]*/g)||[]).length>=3);
+  const soft=e=>rd[e]||rd[e+1];
   let c=0; const exp=texts.slice(0,-1).map(t=>{ c+=wlen(t); return nw*c/tot; }); const C=cands.length;
-  const sc=(i,e)=>Math.min(cands[i].len,1.5)-Math.abs(cands[i].mid-exp[e])/nw*10;
+  const sc=(i,e)=> soft(e) ? Math.min(cands[i].len,3)*1.8-Math.abs(cands[i].mid-exp[e])/nw*2.5 : Math.min(cands[i].len,1.5)-Math.abs(cands[i].mid-exp[e])/nw*10;
   const dp=[...Array(k-1)].map(()=>new Float64Array(C).fill(-1e18)), bk=[...Array(k-1)].map(()=>new Int32Array(C).fill(-1));
   for(let i=0;i<C;i++) dp[0][i]=sc(i,0);
   for(let e=1;e<k-1;e++){ let best=-1e18,bi=-1; for(let i=0;i<C;i++){ if(i>0&&dp[e-1][i-1]>best){ best=dp[e-1][i-1]; bi=i-1; } if(bi>=0){ dp[e][i]=best+sc(i,e); bk[e][i]=bi; } } }
   let bc=-1,bv=-1e18; for(let i=0;i<C;i++) if(dp[k-2][i]>bv){ bv=dp[k-2][i]; bc=i; }
   if(bc<0||bv<-1e17) return prop();
-  const cuts=[]; for(let e=k-2,i=bc;e>=0;e--){ cuts.unshift(Math.round(cands[i].mid*win)); i=bk[e][i]; }
-  for(let e=0;e<k-1;e++) if(Math.abs(cuts[e]/win-exp[e])/nw>0.3) return prop();
+  const pick=[]; for(let e=k-2,i=bc;e>=0;e--){ pick.unshift(i); i=bk[e][i]; }
+  for(let e=0;e<k-1;e++) if(Math.abs(cands[pick[e]].mid-exp[e])/nw > (soft(e)?0.5:0.3)) return prop();
+  // 次の文の字幕は「話し始める瞬間」に出す（間の終わりの少し手前）
+  const cuts=pick.map(i=>Math.round(Math.max(cands[i].mid, cands[i].e-3)*win));
   return [0,...cuts,N];
 }
 // 原稿の文とスライド上の文字を照合して、ハイライトする場所を決める
