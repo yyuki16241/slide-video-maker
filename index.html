@@ -2731,7 +2731,7 @@ function buildTimeline(){
       const reading = !/[\u3040-\u30ff\u3400-\u9fff]/.test(txt) && (txt.match(/[A-Za-z][A-Za-z'’\-]*/g)||[]).length>=3;
       const ev=(reading?[]:matchBoxes(txt,s.boxes)).map(bx=>({bx, ts:t0+(t1-t0)*Math.min(1,wlen(txt.slice(0,bx.pos))/tw)-0.12}));
       ev.forEach((e,i)=>{ e.te = i+1<ev.length ? Math.max(e.ts+0.6, ev[i+1].ts) : t1+0.35; });
-      return {t0, t1, text:txt, ev}; });
+      return {t0, t1, text:txt, ev, reading}; });
     segs.push({i,s,start:st,sp,end:en,dur,sentences,env:envOf(s)}); t=en;
   }
   TL={segs,total:t}; return TL;
@@ -2819,7 +2819,7 @@ function drawFrame(g, t, o){
     g.restore(); pointing=true;
   }
   // 字幕
-  if(o.sub && cur && t>=seg.sp-0.05){
+  if(o.sub && cur && !cur.reading && t>=seg.sp-0.05){
     const bx=36, bw=(o.chr?1536:VW-72), by=906, bh=148;
     g.save(); const FF="'Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans CJK JP',sans-serif"; let lines=[], lh=54;
     for(const [fs,maxL,l] of [[42,2,54],[34,3,42],[28,4,33]]){ g.font=`bold ${fs}px ${FF}`; lines=wrapLines(g,cur.text,bw-70); lh=l; if(lines.length<=maxL) break; }
