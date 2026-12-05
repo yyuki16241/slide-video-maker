@@ -76,7 +76,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
 <body>
 <header>
   <h1>スライド解説動画メーカー</h1>
-  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.05-c</span></div>
+  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.05-d</span></div>
 </header>
 <nav class="steps" id="steps">
   <a href="#s1" class="on">① 設定</a><a href="#s2">② スライドPDF</a><a href="#s3">③ 原稿ファイル</a><a href="#s4">④ 音声</a><a href="#s5">⑤ 動画</a>
@@ -2691,26 +2691,44 @@ function sentenceBounds(pcm, rate, texts){
 // 原稿の文とスライド上の文字を照合して、ハイライトする場所を決める
 const STOP=new Set(["the","a","an","is","are","of","in","and","or","to","it","we","s","v","o","do","be"]);
 // 原稿の文とスライド上の文字を照合し、「文の中のどこで言うか（pos）」つきで、光らせる場所を返す
-function matchBoxes(sent, boxes){
+// 行頭の番号（1. ２． ③ など）を読み取る
+function lineNum(str){ const m=str.match(/^\s*([0-9０-９]{1,2})\s*[.．、)）:]/); if(m) return parseInt(m[1].replace(/[０-９]/g,d=>String.fromCharCode(d.charCodeAt(0)-0xFEE0)));
+  const c=str.match(/^\s*([①-⑳])/); if(c) return c[1].charCodeAt(0)-0x2460+1; return 0; }
+// 原稿の文で、その番号を言っている位置（「1は」「3番」「6つ目」「③」など）
+function numPos(sent, n, from){ const z=String(n).replace(/[0-9]/g,d=>String.fromCharCode(d.charCodeAt(0)+0xFEE0)); const circ=String.fromCharCode(0x2460+n-1);
+  const re=new RegExp(`(?<![0-9０-９])(?:${n}|${z})(?![0-9０-９.．])(?=\\s*(?:は|番|つ目|が|の|と|、|,|。|も|$))|${circ}`,"g"); re.lastIndex=from||0; const m=re.exec(sent); return m? m.index : -1; }
+// 原稿の文とスライド上の文字を照合し、「文の中のどこで言うか（pos）」つきで、光らせる場所を返す
+function matchBoxes(sent, boxes, ctx){
   if(!boxes||!boxes.length) return [];
-  const lowSent=sent.toLowerCase(); const res=[];
+  ctx=ctx||{all:sent,freq:new Map()};
+  const lowSent=sent.toLowerCase(); const res=[]; const spans=[]; const used={ has:(p,len)=>spans.some(([a,b])=>p<b && p+(len||1)>a), add:(p,len)=>spans.push([p,p+(len||1)]) };
   const isWordAt=(str,i,len)=>{ const pre=str[i-1], post=str[i+len]; return !(pre&&/[a-z0-9]/i.test(pre)) && !(post&&/[a-z0-9]/i.test(post)); };
-  for(const b of boxes){
-    const str=b.str, low=str.toLowerCase(); let best=null;
-    // 英語：スライドの行の中の「連続した単語のかたまり」で、原稿の文に出てくる一番長いもの
-    const words=[...low.matchAll(/[a-z0-9][a-z0-9'’\-]*/g)].map(m=>({w:m[0],i:m.index}));
-    outer: for(let L=Math.min(words.length,14);L>=1;L--){
-      for(let k=0;k+L<=words.length;k++){
-        const st=words[k].i, en=words[k+L-1].i+words[k+L-1].w.length; const ph=low.slice(st,en);
-        if(L===1 && (ph.length<2 || STOP.has(ph))) continue;
-        if(L>1 && words.slice(k,k+L).every(x=>STOP.has(x.w))) continue;
-        let p=lowSent.indexOf(ph); while(p>=0 && !isWordAt(lowSent,p,ph.length)) p=lowSent.indexOf(ph,p+1);
-        if(p>=0){ const sc=ph.length*2+(L>1?4:0); best={idx:st,len:en-st,sc,pos:p}; break outer; }
+  // 上の行から順に見て、同じ語句は原稿で出てくる順に割り当てる
+  const order=boxes.map((b,i)=>i).sort((p,q)=>(boxes[p].y-boxes[q].y)||(boxes[p].x-boxes[q].x));
+  for(const bi of order){
+    const b=boxes[bi], str=b.str, low=str.toLowerCase(); let best=null;
+    // 番号つきの行：原稿でその番号を言う瞬間に、行全体を光らせる
+    const n=lineNum(str);
+    if(n){ let p=numPos(sent,n,0); while(p>=0 && used.has(p)) p=numPos(sent,n,p+1); if(p>=0){ const st=str.search(/\S/); best={idx:st,len:str.trimEnd().length-st,sc:100,pos:p}; } }
+    // そのスライドの原稿で番号を言っている行は、番号か、3語以上の長い引用のときだけ光らせる
+    const numbered = n && numPos(ctx.all,n,0)>=0;
+    if(!best){
+      // 英語：スライドの行の中の「連続した単語のかたまり」で、原稿の文に出てくる一番長いもの
+      const words=[...low.matchAll(/[a-z0-9][a-z0-9'’\-]*/g)].map(m=>({w:m[0],i:m.index}));
+      outer: for(let L=Math.min(words.length,14);L>=1;L--){
+        for(let k=0;k+L<=words.length;k++){
+          const st=words[k].i, en=words[k+L-1].i+words[k+L-1].w.length; const ph=low.slice(st,en);
+          if(numbered && L<3) continue;
+          if(L===1 && (ph.length<2 || STOP.has(ph) || /^[0-9]+$/.test(ph) || (ctx.freq.get(ph)||0)>=3)) continue;
+          if(L>1 && words.slice(k,k+L).every(x=>STOP.has(x.w))) continue;
+          let p=lowSent.indexOf(ph); while(p>=0 && (!isWordAt(lowSent,p,ph.length) || used.has(p,ph.length))) p=lowSent.indexOf(ph,p+1);
+          if(p>=0){ const sc=ph.length*2+(L>1?4:0); best={idx:st,len:en-st,sc,pos:p}; break outer; }
+        }
       }
+      // 日本語：スライドの行の一部（漢字・カタカナを含む3文字以上）で、原稿の文に出てくる一番長いもの
+      if(!numbered) for(let L=Math.min(16,str.length);L>=3;L--){ let found=false; for(let i=0;i+L<=str.length;i++){ const sub=str.substr(i,L); const cjk=(sub.match(/[぀-ヿ一-鿿]/g)||[]).length, strong=(sub.match(/[゠-ヿ一-鿿]/g)||[]).length; if(cjk>=Math.max(3,L-1) && strong>=2){ let p=sent.indexOf(sub); while(p>=0 && used.has(p,L)) p=sent.indexOf(sub,p+1); if(p>=0){ const sc=L*1.5; if(!best||sc>best.sc) best={idx:i,len:L,sc,pos:p}; found=true; break; } } } if(found) break; }
     }
-    // 日本語：スライドの行の一部（漢字・カタカナを含む3文字以上）で、原稿の文に出てくる一番長いもの
-    for(let L=Math.min(16,str.length);L>=3;L--){ let found=false; for(let i=0;i+L<=str.length;i++){ const sub=str.substr(i,L); const cjk=(sub.match(/[぀-ヿ一-鿿]/g)||[]).length, strong=(sub.match(/[゠-ヿ一-鿿]/g)||[]).length; if(cjk>=Math.max(3,L-1) && strong>=2){ const p=sent.indexOf(sub); if(p>=0){ const sc=L*1.5; if(!best||sc>best.sc) best={idx:i,len:L,sc,pos:p}; found=true; break; } } } if(found) break; }
-    if(best && best.sc>=5) res.push({b,...best});
+    if(best && best.sc>=5){ res.push({b,...best}); used.add(best.pos, best.sc>=100?1:best.len); }
   }
   // 文の中で言う順に並べる（同じ所を指すものは1つに）
   res.sort((p,q)=>p.pos-q.pos||q.sc-p.sc);
@@ -2718,7 +2736,7 @@ function matchBoxes(sent, boxes){
   for(const r of res){ const n=r.b.str.length||1; let x=r.b.x+r.b.w*r.idx/n, w=Math.max(24,r.b.w*r.len/n);
     if(r.b.xs && r.b.xs.length===n+1){ x=r.b.xs[r.idx]; w=Math.max(24, r.b.xs[Math.min(n,r.idx+r.len)]-x); }
     const box={x:x-6,y:r.b.y-4,w:w+12,h:r.b.h+8,pos:r.pos,plen:r.len};
-    if(out.some(o=>!(box.x>o.x+o.w||box.x+box.w<o.x||box.y>o.y+o.h||box.y+box.h<o.y))) continue; out.push(box); if(out.length>=8) break; }
+    if(out.some(o=>!(box.x>o.x+o.w||box.x+box.w<o.x||box.y>o.y+o.h||box.y+box.h<o.y))) continue; out.push(box); if(out.length>=10) break; }
   return out;
 }
 function envOf(s){ if(s._envFor===s.pcm && s._env) return s._env; const step=Math.round(s.rate/50), n=Math.ceil(s.pcm.length/step); const e=new Float32Array(n); let mx=1;
@@ -2729,12 +2747,15 @@ function buildTimeline(){
   for(const s of activeSlides()){ const i=slides.indexOf(s);
     if(!s.pcm){ TL=null; return null; }
     const dur=s.pcm.length/s.rate, st=t, sp=t+gap, en=sp+dur+gap;
-    const sents=sentencesOf(s.script||""); const bnd=sentenceBounds(s.pcm,s.rate,sents);
+    const sents=sentencesOf(s.script||"");
+    // スライド全体の原稿と、各単語が何行に出てくるか（照らし合わせの手がかり）
+    const freq=new Map(); for(const b of (s.boxes||[])){ for(const w of new Set((b.str.toLowerCase().match(/[a-z][a-z'’\-]*/g)||[]))) freq.set(w,(freq.get(w)||0)+1); }
+    const ctx={all:stripTags(s.script||""), freq}; const bnd=sentenceBounds(s.pcm,s.rate,sents);
     const sentences=sents.map((txt,k)=>{ const t0=sp+bnd[k]/s.rate, t1=sp+bnd[k+1]/s.rate; const tw=wlen(txt);
       // その語句を言う瞬間（文の中の位置から推定）から、次の語句を言うまでの間だけ光らせる
       // 英文をそのまま読み上げているだけの部分（日本語を含まず3語以上の英語）は、ハイライトも指し示しもしない
       const reading = !/[\u3040-\u30ff\u3400-\u9fff]/.test(txt) && (txt.match(/[A-Za-z][A-Za-z'’\-]*/g)||[]).length>=3;
-      const ev=(reading?[]:matchBoxes(txt,s.boxes)).map(bx=>({bx, ts:t0+(t1-t0)*Math.min(1,wlen(txt.slice(0,bx.pos))/tw)-0.12}));
+      const ev=(reading?[]:matchBoxes(txt,s.boxes,ctx)).map(bx=>({bx, ts:t0+(t1-t0)*Math.min(1,wlen(txt.slice(0,bx.pos))/tw)-0.12}));
       ev.forEach((e,i)=>{ e.te = i+1<ev.length ? Math.max(e.ts+0.6, ev[i+1].ts) : t1+0.35; });
       return {t0, t1, text:txt, ev, reading}; });
     segs.push({i,s,start:st,sp,end:en,dur,sentences,env:envOf(s)}); t=en;
