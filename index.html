@@ -2657,7 +2657,9 @@ function sentencesOf(script){
     let cur=""; for(const tok of c.split(/(?<= )/)){ if(dispW(cur+tok)>LIM && cur){ out.push(cur.trim()); cur=tok; } else cur+=tok; }
     while(dispW(cur)>LIM){ let i=0,w=0; while(i<cur.length && w+dispW(cur[i])<=LIM){ w+=dispW(cur[i]); i++; } out.push(cur.slice(0,i)); cur=cur.slice(i); }
     if(cur.trim()) out.push(cur.trim()); };
-  for(const s of raw){ if(dispW(s)<=LIM){ out.push(s); continue; } let cur=""; for(const part of s.split(/(?<=、|, )/)){ if(dispW(cur+part)>LIM && cur){ pushChunk(cur); cur=part; } else cur+=part; } pushChunk(cur); }
+  for(const s of raw){ if(dispW(s)<=LIM){ out.push(s); continue; }
+    // 英文の読み上げ（日本語を含まない3語以上の英語）は区切らず、1枚の字幕にする
+    if(!/[\u3040-\u30ff\u3400-\u9fff]/.test(s) && (s.match(/[A-Za-z][A-Za-z'’\-]*/g)||[]).length>=3){ out.push(s); continue; } let cur=""; for(const part of s.split(/(?<=、|, )/)){ if(dispW(cur+part)>LIM && cur){ pushChunk(cur); cur=part; } else cur+=part; } pushChunk(cur); }
   return out.length? out : [t];
 }
 // 文の切れ目を音声の「間」から推定（だめなら文字数の比）
@@ -2819,10 +2821,11 @@ function drawFrame(g, t, o){
   // 字幕
   if(o.sub && cur && t>=seg.sp-0.05){
     const bx=36, bw=(o.chr?1536:VW-72), by=906, bh=148;
-    g.save(); g.font="bold 42px 'Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans CJK JP',sans-serif"; let lines=wrapLines(g,cur.text,bw-80);
-    if(lines.length>2){ g.font="bold 34px 'Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans CJK JP',sans-serif"; lines=wrapLines(g,cur.text,bw-70).slice(0,3); }
+    g.save(); const FF="'Hiragino Sans','Yu Gothic UI','Meiryo','Noto Sans CJK JP',sans-serif"; let lines=[], lh=54;
+    for(const [fs,maxL,l] of [[42,2,54],[34,3,42],[28,4,33]]){ g.font=`bold ${fs}px ${FF}`; lines=wrapLines(g,cur.text,bw-70); lh=l; if(lines.length<=maxL) break; }
+    lines=lines.slice(0,4);
     g.fillStyle="rgba(15,45,82,.92)"; rr(g,bx,by,bw,bh,18); g.fill();
-    g.fillStyle="#fff"; g.textBaseline="middle"; g.textAlign="center"; const lh=lines.length>2?42:54; const y0=by+bh/2-(lines.length-1)*lh/2;
+    g.fillStyle="#fff"; g.textBaseline="middle"; g.textAlign="center"; const y0=by+bh/2-(lines.length-1)*lh/2;
     lines.forEach((ln,i)=>g.fillText(ln,bx+bw/2,y0+i*lh)); g.restore();
   }
   // キャラクター
