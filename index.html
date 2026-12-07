@@ -48,6 +48,8 @@ details.set summary{cursor:pointer;font-weight:700}
 .slide .acts{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
 .st{font-size:12.5px;font-weight:700;padding:2px 8px;border-radius:10px;background:#eef1f5;color:var(--sub)}
 .st.ok{background:#e3f4e8;color:var(--ok)}.st.err{background:#fde8e8;color:var(--err)}.st.run{background:#fff4dc;color:var(--warn)}
+.spin{display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.amsg{margin-top:6px;font-size:13px;color:var(--warn);font-weight:700;white-space:pre-line}.amsg.ok{color:var(--ok)}
 .count{font-size:12px;color:var(--sub)}
 .empty{text-align:center;color:var(--sub);padding:30px}
 #zoom{position:fixed;inset:0;background:rgba(10,16,24,.85);display:none;align-items:center;justify-content:center;z-index:20;padding:20px;cursor:zoom-out}
@@ -76,7 +78,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
 <body>
 <header>
   <h1>スライド解説動画メーカー</h1>
-  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-d</span></div>
+  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-e</span></div>
 </header>
 <nav class="steps" id="steps">
   <a href="#s1" class="on">① 設定</a><a href="#s2">② スライドPDF</a><a href="#s3">③ 原稿ファイル</a><a href="#s4">④ 音声</a><a href="#s5">⑤ 動画</a>
@@ -2369,10 +2371,10 @@ function renderList(){
       <div class="no"><span>スライド ${i+1}</span>${s.flag==="new"?'<span class="st err">新しいスライド</span>':s.flag==="changed"?'<span class="st run">スライドが変わりました</span>':""}</div>
       <img src="${s.url}" alt="スライド${i+1}" data-zoom="1">
       <div class="tools">
-        <button class="small" data-act="up" ${i===0?"disabled":""} title="上へ">↑</button>
-        <button class="small" data-act="down" ${i===N-1?"disabled":""} title="下へ">↓</button>
-        <button class="small" data-act="repl" title="画像（PNG・JPG）か、1ページのPDFで差し替え">このスライドを差し替え</button>
-        <button class="small danger" data-act="del">削除</button>
+        <button class="small" data-act="up" ${i===0||busy?"disabled":""} title="上へ">↑</button>
+        <button class="small" data-act="down" ${i===N-1||busy?"disabled":""} title="下へ">↓</button>
+        <button class="small" data-act="repl" ${busy?"disabled":""} title="画像（PNG・JPG）か、1ページのPDFで差し替え">このスライドを差し替え</button>
+        <button class="small danger" data-act="del" ${busy?"disabled":""}>削除</button>
       </div>
     </div>
     <div>
@@ -2380,11 +2382,12 @@ function renderList(){
       <div class="acts">
         <span class="count">${(s.script||"").length}字</span>
         ${s.sStatus?`<span class="st ${s.sStatus}">${s.sStatus==="run"?"原稿作成中…":"原稿エラー"}</span>`:""}
-        <span class="st ${s.pcm?"ok":s.aStatus==="run"?"run":s.aStatus==="err"?"err":""}">${s.pcm?`音声あり ${(s.pcm.length/s.rate).toFixed(1)}秒`:s.aStatus==="run"?"音声作成中…":s.aStatus==="err"?"音声エラー":"音声なし"}</span>
+        <span class="st ${s.aStatus==="run"?"run":s.aStatus==="err"?"err":s.pcm?"ok":""}">${s.aStatus==="run"?'<span class="spin"></span>音声を作成中…':s.aStatus==="err"?"音声エラー":s.pcm?`音声あり ${(s.pcm.length/s.rate).toFixed(1)}秒`:"音声なし"}</span>
         ${s.pcm && isOdd(s,MEDR) ? '<span class="st err" title="原稿の量に対して声が極端に短い（長い）ため、読み飛ばしなどの可能性があります">⚠ 声と原稿が合っていない可能性→作り直し推奨</span>' : ''}${s.pcm && !s.cuts ? '<span class="st" title="古い方式で作った音声です。作り直すと字幕・ハイライトが正確になります">旧方式</span>' : ''}
-        <button class="small" data-act="play" ${s.pcm?"":"disabled"}>▶ 再生</button>
-        <button class="small" data-act="audio" ${s.script?"":"disabled"}>${s.pcm?"音声を作り直す":"音声を作る"}</button>
+        <button class="small" data-act="play" ${s.pcm&&s.aStatus!=="run"?"":"disabled"}>▶ 再生</button>
+        <button class="small" data-act="audio" ${s.script&&!busy?"":"disabled"}>${s.aStatus==="run"?"作成中…":s.pcm?"音声を作り直す":"音声を作る"}</button>
       </div>
+      ${s.aMsg?`<div class="amsg ${s.aMsgOk?"ok":""}">${esc(s.aMsg)}</div>`:""}
     </div>
   </div>`).join("");
   updateTotals();
@@ -2414,12 +2417,18 @@ $("list").addEventListener("click", async ev=>{
   const img=ev.target.closest("[data-zoom]"); if(img){ zoom.querySelector("img").src=img.src; zoom.style.display="flex"; return; }
   const b=ev.target.closest("button[data-act]"); if(!b) return;
   const id=b.closest(".slide").dataset.id; const i=slides.findIndex(s=>s.id===id); const s=slides[i]; const act=b.dataset.act;
+  if(busy && act!=="play") return;
   if(act==="up"&&i>0){ [slides[i-1],slides[i]]=[slides[i],slides[i-1]]; saveProject(); renderList(); }
   if(act==="down"&&i<slides.length-1){ [slides[i+1],slides[i]]=[slides[i],slides[i+1]]; saveProject(); renderList(); }
   if(act==="del"){ if(!window.confirm(`スライド ${i+1} を削除しますか？`)) return; slides.splice(i,1); saveProject(); renderList(); }
   if(act==="repl"){ replTarget=s; $("replfile").value=""; $("replfile").click(); }
   if(act==="play"&&s.pcm) play([s]);
-  if(act==="audio"){ stopFlag=false; setBusy(true); try{ await makeAudio(s, m=>$("msg2").textContent=m); $("msg2").textContent=`スライド ${i+1} の音声を作りました。`; }catch(e){ s.aStatus="err"; $("msg2").textContent=e.message; } setBusy(false); }
+  if(act==="audio"){ if(busy || s.aStatus==="run") return;
+    const setMsg=(m,ok)=>{ s.aMsg=m; s.aMsgOk=!!ok; const r=rowOf(s.id), el=r&&r.querySelector(".amsg"); if(el){ el.textContent=m; el.classList.toggle("ok",!!ok); } else renderList(); $("msg2").textContent=m; };
+    stopFlag=false; s.aStatus="run"; s.aMsg="Geminiで音声を作っています。1〜2分かかることがあります。このままお待ちください…"; s.aMsgOk=false; setBusy(true); renderList();
+    try{ await makeAudio(s, m=>setMsg(m)); s.aStatus=""; setMsg(`✓ スライド ${i+1} の音声を作り直しました（${(s.pcm.length/s.rate).toFixed(1)}秒）`, true); }
+    catch(e){ s.aStatus="err"; setMsg(e.message); }
+    setBusy(false); setTimeout(()=>{ if(s.aMsgOk){ s.aMsg=""; renderList(); } }, 6000); }
 });
 $("list").addEventListener("input", ev=>{
   const t=ev.target.closest("textarea[data-act=edit]"); if(!t) return;
