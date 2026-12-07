@@ -76,7 +76,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
 <body>
 <header>
   <h1>スライド解説動画メーカー</h1>
-  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-c</span></div>
+  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-d</span></div>
 </header>
 <nav class="steps" id="steps">
   <a href="#s1" class="on">① 設定</a><a href="#s2">② スライドPDF</a><a href="#s3">③ 原稿ファイル</a><a href="#s4">④ 音声</a><a href="#s5">⑤ 動画</a>
@@ -2810,6 +2810,15 @@ function matchBoxes(sent, boxes, ctx){
 function envOf(s){ if(s._envFor===s.pcm && s._env) return s._env; const step=Math.round(s.rate/50), n=Math.ceil(s.pcm.length/step); const e=new Float32Array(n); let mx=1;
   for(let i=0;i<n;i++){ let a=0,c=0; for(let j=i*step;j<Math.min(s.pcm.length,(i+1)*step);j++){ const v=s.pcm[j]; a+=v*v; c++; } e[i]=Math.sqrt(a/Math.max(1,c)); }
   const so=[...e].sort((a,b)=>a-b); mx=so[Math.floor(n*0.95)]||1; for(let i=0;i<n;i++) e[i]=Math.min(1,e[i]/mx); s._env=e; s._envFor=s.pcm; return e; }
+// 0.22秒以上の間のあとで、声が出始める位置（サンプル番号）の一覧
+function onsetsOf(s){
+  if(s._ons && s._onsFor===s.pcm) return s._ons;
+  const pcm=s.pcm, win=Math.round(s.rate*0.02), nw=Math.floor(pcm.length/win); const rms=new Float32Array(nw);
+  for(let w=0;w<nw;w++){ let a=0; for(let j=w*win;j<(w+1)*win;j++){ const v=pcm[j]; a+=v*v; } rms[w]=Math.sqrt(a/win); }
+  const so=[...rms].sort((a,b)=>a-b); const thr=Math.max(250, (so[Math.floor(nw*0.95)]||0)*0.07);
+  const out=[]; let run=-1; for(let w=0;w<nw;w++){ if(rms[w]<thr){ if(run<0) run=w; } else { if(run>=0 && (w-run)*0.02>=0.22) out.push(w*win); run=-1; } }
+  s._ons=out; s._onsFor=pcm; return out;
+}
 function buildTimeline(){
   const gap=Math.max(0,+$("gap").value||0); let t=0; const segs=[];
   for(const s of activeSlides()){ const i=slides.indexOf(s);
@@ -2828,11 +2837,16 @@ function buildTimeline(){
         ch.forEach((c,ci)=>{ sents.push(c); bnd.push(a+sb[ci]); }); });
       bnd.push(s.pcm.length);
     } else { sents=sentencesOf(s.script||""); bnd=sentenceBounds(s.pcm,s.rate,sents); }
+    const ons=onsetsOf(s);
     const sentences=sents.map((txt,k)=>{ const t0=sp+bnd[k]/s.rate, t1=sp+bnd[k+1]/s.rate; const tw=wlen(txt);
       // その語句を言う瞬間（文の中の位置から推定）から、次の語句を言うまでの間だけ光らせる
       // 英文をそのまま読み上げているだけの部分（日本語を含まず3語以上の英語）は、ハイライトも指し示しもしない
       const reading = !/[\u3040-\u30ff\u3400-\u9fff]/.test(txt) && (txt.match(/[A-Za-z][A-Za-z'’\-]*/g)||[]).length>=3;
       const ev=(reading?[]:matchBoxes(txt,s.boxes,ctx)).map(bx=>({bx, ts:t0+(t1-t0)*Math.min(1,wlen(txt.slice(0,bx.pos))/tw)-0.12}));
+      // 推定した瞬間の近くに「間のあとの話し始め」があれば、そこに合わせる（fact、idea、belief のような列挙は、語ごとに間をあけて読まれるため）
+      { let prev=-1; for(const e of ev){ const x=(e.ts+0.12-sp)*s.rate; let best=null, bd=0.8*s.rate;
+          for(const o of ons){ if(o<bnd[k]-0.05*s.rate || o>bnd[k+1]) continue; const dd=Math.abs(o-x); if(dd<bd && o>prev){ bd=dd; best=o; } }
+          if(best!==null){ e.ts=sp+best/s.rate-0.12; prev=best; } else prev=Math.max(prev,x); } }
       ev.forEach((e,i)=>{ e.te = i+1<ev.length ? Math.max(e.ts+0.6, ev[i+1].ts) : t1+0.35; });
       return {t0, t1, text:txt, ev, reading}; });
     segs.push({i,s,start:st,sp,end:en,dur,sentences,env:envOf(s)}); t=en;
