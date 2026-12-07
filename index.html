@@ -76,7 +76,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
 <body>
 <header>
   <h1>スライド解説動画メーカー</h1>
-  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-b</span></div>
+  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-c</span></div>
 </header>
 <nav class="steps" id="steps">
   <a href="#s1" class="on">① 設定</a><a href="#s2">② スライドPDF</a><a href="#s3">③ 原稿ファイル</a><a href="#s4">④ 音声</a><a href="#s5">⑤ 動画</a>
@@ -2195,7 +2195,7 @@ let busy = false, stopFlag = false;
 let saveTimer = null;
 function saveProject(){ clearTimeout(saveTimer); saveTimer=setTimeout(async ()=>{ await idbPut("proj","current",{ slides: slides.map(s=>({id:s.id, blob:s.blob, srcText:s.srcText, boxes:s.boxes||[], notes:s.notes, script:s.script, flag:s.flag||""})) }); }, 400); }
 const newId = () => Math.random().toString(36).slice(2,10);
-const audioKey = s => hash(["v3",$("amodel").value,$("voice").value,$("style").value,$("engmode")?$("engmode").value:"",s.script].join("|"));
+const audioKey = s => hash([/gemini-(3\.[89]|[4-9])/.test($("amodel").value)?"v3":"v4",$("amodel").value,$("voice").value,$("style").value,$("engmode")?$("engmode").value:"",s.script].join("|"));
 
 // ================= 設定 =================
 $("voice").innerHTML = VOICES.map(([v,d])=>`<option value="${v}">${v}：${esc(d)}</option>`).join("");
@@ -2273,7 +2273,14 @@ async function blobToB64(blob){ const buf=new Uint8Array(await blob.arrayBuffer(
 // ---- 音声タグ：原稿では <laugh> のように書く。新世代モデルは <>、旧モデルは [] に変換
 const NEWGEN = m => /gemini-(3\.[89]|[4-9])/.test(m);
 const stripTags = t => String(t||"").replace(/<[^<>]{1,30}>/g,"").replace(/\[[a-z][a-z \-]{0,28}\]/gi,"").replace(/[ \t]{2,}/g," ").trim();
-const toOldTags = t => t.replace(/<([a-z][a-z \-]{0,28})>/gi,"[$1]");
+// 旧世代モデル（3.1・2.5）は [short pause] などの印をそのまま読み上げてしまうことがあるので、印は一切送らない。
+// 間は句読点と改行で表し、笑い声などの印は消す
+const toOldTags = t => String(t)
+  .replace(/[ \t]*<(short|medium) pause>[ \t]*/gi,"、")
+  .replace(/\s*<long pause>\s*<long pause>\s*/gi,"。\n\n\n")
+  .replace(/\s*<long pause>\s*/gi,"\n\n")
+  .replace(/<[^<>]{1,30}>/g,"").replace(/\[[a-z][a-z \-]{0,28}\]/gi,"")
+  .replace(/([。！？!?.])[、。]+/g,"$1").replace(/(\n)[、。]+/g,"$1").replace(/、{2,}/g,"、").replace(/^[\s、。]+/,"").replace(/[ \t]{2,}/g," ");
 function findAudio(o){
   if(!o||typeof o!=="object") return null;
   if(o.inlineData&&o.inlineData.data) return {data:o.inlineData.data, mime:o.inlineData.mimeType||""};
@@ -2321,7 +2328,7 @@ function splitLang(text){
     if(/^[A-Z]$/.test(w) || /^[SVOC]( [SVOC])*$/.test(w)) continue; // S V O などの記号は日本語側のまま
     if(m.index>last) parts.push({lang:"ja",text:text.slice(last,m.index)}); parts.push({lang:"en",text:w}); last=m.index+w.length; }
   if(last<text.length) parts.push({lang:"ja",text:text.slice(last)});
-  const out=[]; for(const p of parts){ if(!p.text) continue; const L=out[out.length-1]; if(L && L.lang===p.lang) L.text+=p.text; else if(L && !p.text.trim()) L.text+=p.text; else out.push({...p}); }
+  const out=[]; for(const p of parts){ if(!p.text) continue; const L=out[out.length-1]; const bare=!p.text.replace(/<[^<>]{1,30}>/g,"").replace(/[\s、。,.！？!?]/g,""); if(L && (L.lang===p.lang || bare)) L.text+=p.text; else out.push({...p}); }
   return out;
 }
 function ttsRequest(model, text, mode){
