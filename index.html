@@ -78,7 +78,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
 <body>
 <header>
   <h1>スライド解説動画メーカー</h1>
-  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-f</span></div>
+  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-g</span></div>
 </header>
 <nav class="steps" id="steps">
   <a href="#s1" class="on">① 設定</a><a href="#s2">② スライドPDF</a><a href="#s3">③ 原稿ファイル</a><a href="#s4">④ 音声</a><a href="#s5">⑤ 動画</a>
@@ -2831,6 +2831,15 @@ function onsetsOf(s){
   const out=[]; let run=-1; for(let w=0;w<nw;w++){ if(rms[w]<thr){ if(run<0) run=w; } else { if(run>=0 && (w-run)*0.02>=0.22) out.push(w*win); run=-1; } }
   s._ons=out; s._onsFor=pcm; return out;
 }
+// スライドの縮小画像（96×54）。前のスライドに少し書き足しただけかどうかの判定に使う
+const thumbCache=new Map();
+function thumbOf(s){ const im=getImgFor(s); if(!im.naturalWidth) return null; let t=thumbCache.get(s.url); if(t) return t;
+  const c=document.createElement("canvas"); c.width=96; c.height=54; const g=c.getContext("2d"); g.drawImage(im,0,0,96,54);
+  try{ t=g.getImageData(0,0,96,54).data; }catch(e){ return null; } thumbCache.set(s.url,t); return t; }
+// 変わった部分がごく一部（5%未満）なら「書き足し」とみなす
+function isBuildUp(a,b){ const A=thumbOf(a), B=thumbOf(b); if(!A||!B) return false; let ch=0;
+  for(let i=0;i<A.length;i+=4){ if(Math.max(Math.abs(A[i]-B[i]),Math.abs(A[i+1]-B[i+1]),Math.abs(A[i+2]-B[i+2]))>40) ch++; }
+  const f=ch/(A.length/4); return f>0 && f<0.05 || f===0; }
 function buildTimeline(){
   const gap=Math.max(0,+$("gap").value||0); let t=0; const segs=[];
   for(const s of activeSlides()){ const i=slides.indexOf(s);
@@ -2861,8 +2870,11 @@ function buildTimeline(){
           if(best!==null){ e.ts=sp+best/s.rate-0.12; prev=best; } else prev=Math.max(prev,x); } }
       ev.forEach((e,i)=>{ e.te = i+1<ev.length ? Math.max(e.ts+0.6, ev[i+1].ts) : t1+0.35; });
       return {t0, t1, text:txt, ev, reading}; });
-    segs.push({i,s,start:st,sp,end:en,dur,sentences,env:envOf(s)}); t=en;
+    const prevSeg=segs[segs.length-1]; const cont=!!prevSeg && isBuildUp(prevSeg.s, s);
+    segs.push({i,s,start:st,sp,end:en,dur,sentences,env:envOf(s),cont,chain:cont?prevSeg.chain:st}); t=en;
   }
+  // 書き足しが続くひとまとまりの終わり（ズームをまとまり全体でなめらかにつなぐため）
+  for(let j=segs.length-1;j>=0;j--) segs[j].chainEnd = (j+1<segs.length && segs[j+1].cont) ? segs[j+1].chainEnd : segs[j].end;
   TL={segs,total:t}; return TL;
 }
 function segAt(t){ const S=TL.segs; let lo=0,hi=S.length-1; while(lo<hi){ const m=(lo+hi+1)>>1; if(S[m].start<=t) lo=m; else hi=m-1; } return lo; }
@@ -2925,10 +2937,13 @@ function drawFrame(g, t, o){
   g.fillStyle="#e9eef5"; g.fillRect(0,0,VW,VH);
   if(L.sw<VW){ g.fillStyle="#dfe7f1"; g.beginPath(); g.arc(1780,120,260,0,7); g.fill(); g.beginPath(); g.arc(60,1040,200,0,7); g.fill(); }
   // スライド（切り替え＋ゆっくりズーム）
-  const z = o.anim ? 1+0.03*p : 1;
+  // 書き足しのページは、ひとまとまり全体で1回のゆっくりズーム（ページの境目でズームが戻らないように）
+  const pc=Math.max(0,Math.min(1,(t-seg.chain)/Math.max(0.1,seg.chainEnd-seg.chain)));
+  const z = o.anim ? 1+0.03*pc : 1;
   if(L.sw<VW){ g.save(); g.shadowColor="rgba(15,45,82,.25)"; g.shadowBlur=30; g.shadowOffsetY=8; g.fillStyle="#fff"; rr(g,L.sx,L.sy,L.sw,L.sh,14); g.fill(); g.restore(); }
   const TR=0.5;
-  if(o.anim && k>0 && local<TR){ const a=local/TR, e=1-Math.pow(1-a,3); drawSlide(g, TL.segs[k-1].s, L, 1.03, 1, 0); drawSlide(g, seg.s, L, z, e, (1-e)*60); }
+  // 前のスライドに書き足しただけのページは、切り替えの動きをつけずにそのまま差し替える（ペンで書き足したように見せる）
+  if(o.anim && k>0 && local<TR && !seg.cont){ const a=local/TR, e=1-Math.pow(1-a,3); drawSlide(g, TL.segs[k-1].s, L, 1.03, 1, 0); drawSlide(g, seg.s, L, z, e, (1-e)*60); }
   else drawSlide(g, seg.s, L, z, 1, 0);
   // いま話している文
   const ts_ = t - (o.off||0); const cur = seg.sentences.find(x=>ts_>=x.t0 && ts_<x.t1) || (ts_<seg.sp ? null : seg.sentences[seg.sentences.length-1]);
