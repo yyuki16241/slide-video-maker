@@ -78,7 +78,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
 <body>
 <header>
   <h1>スライド解説動画メーカー</h1>
-  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.07-g</span></div>
+  <div class="proj"><span id="projinfo">スライド未読み込み</span>　<span style="opacity:.75">版 2026.12.08-a</span></div>
 </header>
 <nav class="steps" id="steps">
   <a href="#s1" class="on">① 設定</a><a href="#s2">② スライドPDF</a><a href="#s3">③ 原稿ファイル</a><a href="#s4">④ 音声</a><a href="#s5">⑤ 動画</a>
@@ -186,7 +186,7 @@ a.dl{display:inline-block;margin-top:10px;font-weight:700;color:var(--acc)}
   <p class="lead">原稿をもとに、Geminiで音声を作ります。一覧の「▶ 再生」で確認し、原稿を直したら「音声を作り直す」を押してください（その枚だけ作り直します）。作った音声はこのブラウザに保存されるので、途中で止めても続きから再開できます。</p>
   <div class="bar" style="margin-bottom:12px">
     <label for="batch" style="display:inline;margin:0">Geminiに一度に読ませる枚数</label>
-    <select id="batch" style="width:auto"><option value="1">1枚ずつ（回数が多い）</option><option value="3">3枚ずつ</option><option value="5" selected>5枚ずつ（おすすめ）</option><option value="8">8枚ずつ（回数が最少）</option></select>
+    <select id="batch" style="width:auto"><option value="1">1枚ずつ（回数が多い）</option><option value="3">3枚ずつ</option><option value="5">5枚ずつ</option><option value="8">8枚ずつ</option><option value="10" selected>10枚ずつ（おすすめ・無料枠向け）</option><option value="12">12枚ずつ（回数が最少）</option></select>
     <span class="hint" id="batchhint"></span>
   </div>
   <div class="bar">
@@ -2680,7 +2680,7 @@ async function makeGroup(group, onWait, retried){
   if(!retried){ const med=medianRate(); for(const s of group){ if(isOdd(s,med)){ if(stopFlag) break; onWait&&onWait(`スライド ${slides.indexOf(s)+1} の声が原稿と合っていない可能性があるので、この枚だけ作り直します…`); await makeGroup([s], onWait, true); } } }
 }
 async function makeAudio(s,onWait){ if(!s.script) throw new Error("原稿がありません"); await makeGroup([s], onWait); }
-function batchHint(){ const g=+$("batch").value||1; const miss=slides.filter(s=>!s.pcm).length; $("batchhint").textContent = slides.length ? `残り${miss}枚 → Geminiの呼び出し 約${Math.ceil(miss/g)}回` : ""; }
+function batchHint(){ const g=+$("batch").value||1; const miss=slides.filter(s=>!s.pcm).length; $("batchhint").textContent = slides.length ? `残り${miss}枚 → Geminiの呼び出し 約${Math.ceil(miss/g)}回（無料枠は1モデルにつき1日10回ほど。日本時間の17時ごろにリセット）` : ""; }
 $("batch").addEventListener("change", batchHint);
 async function genAudio(list, out){
   const say=m=>{ $("msg2").textContent=m; if(out) $(out).textContent=m; };
